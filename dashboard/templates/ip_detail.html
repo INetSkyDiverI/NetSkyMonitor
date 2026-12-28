@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page">
+  <header class="header">
+    <h2>Dettagli IP</h2>
+
+    <div class="meta">
+      <div><b>IP:</b> {{ attacker.ip }}</div>
+      <div><b>Hostname:</b> {{ attacker.hostname }}</div>
+      <div>
+        <b>Tipo:</b>
+        <span class="badge badge-type {{ attacker.attack_type }}" title="{{ attack_labels.get(attacker.attack_type, attacker.attack_type) }}">
+          {{ attack_labels.get(attacker.attack_type, attacker.attack_type) }}
+        </span>
+      </div>
+      <div>
+        <b>Livello:</b>
+        <span class="badge badge-risk {{ attacker.risk|lower }}">{{ attacker.risk }}</span>
+      </div>
+      <div>
+        <b>Layer:</b>
+        <span class="badge badge-layer {{ attacker.layer|lower }}">{{ attacker.layer }}</span>
+        <span class="info" title="L7 (Applicativo): attacchi HTTP/login/web.  L3/L4 (Volumetrico): traffico TCP/UDP/ICMP misurabile in pacchetti/byte.">ℹ️</span>
+      </div>
+      <div><b>RIP:</b> {{ attacker.rip }}</div>
+      <div><b>Ultima attività (GMT):</b> {{ attacker.last_seen }}</div>
+      {% if attacker.http_flood %}
+        <div>
+          <b>Target HTTP:</b> {{ attacker.http_flood.target_path }}
+          • <b>Requests/sec:</b> {{ attacker.http_flood.req_per_sec }}
+          • <b>Score:</b> {{ attacker.http_flood.score }}
+        </div>
+      {% endif %}
+    </div>
+
+    <section class="panel guidance">
+      <div class="eyebrow">Azione consigliata</div>
+      <h2>{{ guidance[0] }}</h2>
+      <p>{{ guidance[1] }}</p>
+    </section>
+    <details class="layer-help">
+      <summary>Che significa Layer?</summary>
+      <div class="layer-help-body">
+        <div>
+          <b>L7 (Applicativo)</b>: attacchi sul livello applicativo (HTTP), es. <i>HTTP Flood</i>, brute force login, web shell.
+          Tipicamente si analizzano con <b>requests/sec</b> e ripetizione del <b>target path</b>.
+        </div>
+        <div style="margin-top:8px;">
+          <b>L3/L4 (Volumetrico)</b>: attacchi sul livello rete/trasporto, es. SYN/UDP/ICMP flood.
+          Tipicamente si analizzano con <b>packets/bytes</b> e intensità di traffico.
+        </div>
+      </div>
+    </details>
+
+    <div class="actions">
+      <label class="chk">
+        <input type="checkbox" id="minRiskHigh" />
+        <span>Export solo High/Critical</span>
+      </label>
+      <button class="btn" onclick="exportIpCsv()">Export CSV (IP)</button>
+      <a class="btn" href="/dashboard">Torna alla lista</a>
+    </div>
+  </header>
+
+  <div class="table-scroll" role="region" aria-label="Eventi IP" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th>Data/Ora (GMT)</th>
+          <th>Rilevamento</th><th>Destinazione osservata</th>
+          <th>Livello</th>
+          <th>Packets</th>
+          <th>Ports</th>
+          <th>Extra</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in attacker.events %}
+        <tr class="{% if (e.scan_type or '') == 'SSH_BRUTEFORCE_SUCCESS' %}event-compromise{% endif %}">
+          <td>{{ e.end_time or e.start_time }}</td>
+          <td>
+            {% if (e.scan_type or '') == 'SSH_BRUTEFORCE_SUCCESS' %}
+              <span class="event-pill event-pill-compromise">☠️ SSH COMPROMISED</span>
+            {% else %}
+              {{ e.scan_type }}
+            {% endif %}
+          </td>
+          <td>{{ describe_target(e) }}</td>
+          <td><span class="badge badge-risk {{ e.risk|lower }}">{{ e.risk }}</span></td>
+          <td>{{ e.packets or '-' }}</td>
+          <td>{{ e.ports_unique or '-' }}</td>
+          <td>
+            {% if e.evidence %}
+              <div style="white-space:normal;overflow-wrap:anywhere">{{ e.evidence }}</div>
+            {% endif %}
+            {% if e.http_path %}
+              <span title="HTTP path">{{ e.http_path }}</span>
+            {% elif e.ssh_user or e.ssh_failures %}
+              <span title="SSH user / failures">user={{ e.ssh_user or '-' }}, fail={{ e.ssh_failures or 0 }}, ok={{ e.ssh_success or 0 }}</span>
+            {% elif not e.evidence %}
+              -
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  function exportIpCsv() {
+    const high = document.getElementById('minRiskHigh').checked;
+    const url = '/ip/{{ attacker.ip }}/export.csv' + (high ? '?min_risk=high' : '');
+    window.location.href = url;
+  }
+</script>
+
+<script src="/static/measures.js?v={{ nsm_version }}"></script>
+<script>
+  (async () => {
+    const response = await fetch('/api/ip/' + encodeURIComponent({{ attacker.ip|tojson }}) + '/info', {cache:'no-store'});
+    if (!response.ok) return;
+    const panel = document.createElement('section');
+    panel.className = 'panel ip-measures';
+    NSMMeasures.render(panel, await response.json());
+    // Explanation and measures take the place of the short suggestion, above the data.
+    const old = document.querySelector('.guidance');
+    const page = document.querySelector('.page');
+    if (old) old.replaceWith(panel); else page.insertBefore(panel, page.children[1] || null);
+    const title = page.querySelector('h1');
+    if (title) (title.closest('.header') || title).after(panel);
+  })();
+</script>
+{% endblock %}

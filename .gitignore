@@ -1,0 +1,9 @@
+*.o
+*.d
+__pycache__/
+/netskymonitor
+*.jsonl
+*.mmdb
+*.bak
+dashboard/mitigation.json
+/dist/

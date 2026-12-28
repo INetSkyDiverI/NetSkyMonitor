@@ -1,0 +1,552 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page map-page" id="mapConsole">
+<button type="button" class="btn expand-map" id="expandMap" aria-pressed="false">⛶ &nbsp; Schermo intero</button>
+<button type="button" class="btn panel-toggle" id="togglePanel" aria-pressed="false">☰ &nbsp; Controlli</button>
+<div class="map-stage">
+  <div id="map" aria-label="Mappa delle origini"></div>
+  <div class="country-key" id="countryKey" hidden></div>
+  <div class="map-credit">Natural Earth · Origini GeoIP approssimative</div>
+</div>
+
+<div class="legend legend-wide">
+  <div class="legend-title">Mappa live</div>
+  <div class="legend-block">
+    <p class="legend-note">Anello verde · destinazione. Il punto manuale vale solo se manca la posizione. Il colore di linee e punti indica il livello di rischio.</p>
+    <div id="targetSummary"></div>
+    <label for="flows">Simulazione dei percorsi</label>
+    <select id="flows">
+      <option value="auto">Automatica</option>
+      <option value="off">Disattivata</option>
+      <option value="demo">Demo · sorgenti fittizie</option>
+      <option value="filtered">Sorgenti filtrate</option>
+    </select>
+    <button class="btn btn-sm" id="pickTarget" type="button">Scegli destinazione</button>
+    <button class="btn btn-sm" type="button" id="resetTarget">Usa posizione rilevata</button>
+    <div class="legend-note" id="flowStatus" role="status">Lettura degli eventi…</div>
+    <div class="legend-note">Le linee illustrano la direzione, non il tragitto dei pacchetti.</div>
+  </div>
+  <label class="legend-chk"><input type="checkbox" id="autoAlerts" checked><span>Avvisa e ingrandisci sui nuovi attacchi</span></label>
+  <div class="legend-sub">Aggiornamento: <b id="liveStatus">—</b> <span class="pill" id="livePill">LIVE</span></div>
+
+  <div class="legend-block" style="margin-top:10px;">
+    <div class="legend-block-title">Modalità mappa</div>
+    <div class="legend-actions">
+      <button class="btn btn-sm" id="btnModeIp">IP</button>
+      <button class="btn btn-sm" id="btnModeCountry">Nazione</button>
+    </div>
+    <div class="legend-note" id="modeHint" style="margin-top:6px;">—</div>
+  </div>
+
+  <div class="legend-block">
+    <div class="legend-block-title">Filtra per livello</div>
+    <label class="legend-chk"><input type="checkbox" class="risk-filter" value="critical" checked><span><span class="legend-dot critical"></span> Critical</span></label>
+    <label class="legend-chk"><input type="checkbox" class="risk-filter" value="high" checked><span><span class="legend-dot high"></span> High</span></label>
+    <label class="legend-chk"><input type="checkbox" class="risk-filter" value="medium" checked><span><span class="legend-dot medium"></span> Medium</span></label>
+    <label class="legend-chk"><input type="checkbox" class="risk-filter" value="low" checked><span><span class="legend-dot low"></span> Low</span></label>
+  </div>
+
+  <div class="legend-block" style="margin-top:10px;">
+    <div class="legend-block-title">Filtra per tipo attacco</div>
+    <div id="attackFilters" class="legend-attack-list">
+      <div class="legend-note">Caricamento…</div>
+    </div>
+    <div class="legend-actions">
+      <button class="btn btn-sm" id="btnAll">Tutti</button>
+      <button class="btn btn-sm" id="btnNone">Nessuno</button>
+    </div>
+  </div>
+
+  <div class="legend-note">Dimensione marker = RIP • <span id="markerCount">0</span> marker</div>
+  <hr style="margin:10px 0;">
+  <a href="/dashboard{{ request.query_string|length and ('?' ~ request.query_string.decode()) or '' }}" class="btn" style="display:inline-block;">Torna alla lista</a>
+</div>
+
+</div>
+{% include 'atlas.html' %}
+<script>
+  const map = Atlas.create('map', true);
+  const shell = document.getElementById('mapConsole');
+  const expand = document.getElementById('expandMap');
+  function syncFullscreen() {
+    const active = document.fullscreenElement === shell || shell.classList.contains('expanded');
+    expand.setAttribute('aria-pressed',String(active));
+    expand.textContent = active ? 'Esci da schermo intero' : '⛶  Schermo intero';
+    if (!active) {
+      shell.classList.remove('show-panel');
+      panelButton.setAttribute('aria-pressed','false');
+    }
+    requestAnimationFrame(() => { map.invalidateSize({pan:false}); frameMap(); });
+  }
+  // The browser resizes some time after entering or leaving full screen, so the
+  // framing follows the real size changes instead of guessing when they happen.
+  function frameMap() {
+    if (window.nsmFocus) return map.setView(window.nsmFocus, Math.max(4, map.getMinZoom()), {animate:false});
+    if (shell.matches(':fullscreen,.expanded')) return fillScreen();
+    map.setMinZoom(-2);
+    map.fitBounds(Atlas.world, {animate:false, padding:[6,8]});
+  }
+  let framing;
+  map.on('resize', () => {
+    cancelAnimationFrame(framing);
+    framing = requestAnimationFrame(frameMap);
+  });
+  const panelButton = document.getElementById('togglePanel');
+  panelButton.onclick = () => panelButton.setAttribute('aria-pressed',String(shell.classList.toggle('show-panel')));
+  // Cover the whole screen with the world (no empty bands), centred on what is plotted.
+  function fillScreen() {
+    const size = map.getSize();
+    const cover = Math.log2(Math.max(size.y/180, size.x/360) * 180/256);
+    const points = [];
+    map.eachLayer(l => { if (l instanceof L.CircleMarker && !(l instanceof L.Circle)) points.push(l.getLatLng()); });
+    const box = points.length ? L.latLngBounds(points) : L.latLngBounds(Atlas.world);
+    const center = box.getCenter();
+    const degrees = 180 / (256 * Math.pow(2,cover));   // degrees per pixel
+    const clamp = (value, half, limit) => half >= limit ? 0 : Math.max(half-limit, Math.min(limit-half, value));
+    map.stop();
+    map.options.zoomSnap = 0;
+    map.setView([clamp(center.lat, size.y*degrees/2, 90), clamp(center.lng, size.x*degrees/2, 180)], cover, {animate:false});
+    // Only after setView: raising the minimum first starts a zoom animation that overrides the centring.
+    map.setMinZoom(cover);
+    map.options.zoomSnap = 0.1;
+  }
+  expand.onclick = async () => {
+    if (document.fullscreenElement === shell) return document.exitFullscreen();
+    if (shell.classList.contains('expanded')) shell.classList.remove('expanded');
+    else {
+      try { await shell.requestFullscreen(); }
+      catch { shell.classList.add('expanded'); }
+    }
+    syncFullscreen();
+  };
+  document.addEventListener('fullscreenchange',syncFullscreen);
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && shell.classList.contains('expanded')) {
+      shell.classList.remove('expanded');
+      syncFullscreen();
+    }
+  });
+
+  const layer = L.layerGroup().addTo(map);
+  let firstFitDone = false;
+  let lastData = [];
+  let knownAttackTypes = [];
+
+  const LS_RISK = 'netsky_map_risk';
+  const LS_ATTACK = 'netsky_map_attack';
+  const LS_MODE = 'netsky_map_mode';
+
+  function escapeHtml(s){
+    return String(s||'').replace(/[&<>"'`=\/]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','/':'&#x2F;','`':'&#x60;','=':'&#x3D;','\\':'&#x5C;'}[c]||c));
+  }
+
+
+  function getMode(){
+    const m = (localStorage.getItem(LS_MODE) || 'ip').toLowerCase();
+    return (m === 'country' || m === 'nation') ? 'country' : 'ip';
+  }
+  function setMode(m){
+    localStorage.setItem(LS_MODE, m);
+    updateModeUI();
+    refresh();
+  }
+  function updateModeUI(){
+    const m = getMode();
+    const b1 = document.getElementById('btnModeIp');
+    const b2 = document.getElementById('btnModeCountry');
+    const h = document.getElementById('modeHint');
+    if(b1) b1.classList.toggle('btn-active', m==='ip');
+    if(b2) b2.classList.toggle('btn-active', m==='country');
+    if(h) h.textContent = (m==='ip') ? 'Marker per singolo IP (live)' : 'Marker aggregati per nazione (Top IP unici)';
+
+    // Hide/Show attack filters when in country mode
+    const af = document.getElementById('attackFilters');
+    if(af){
+      af.style.opacity = (m==='ip') ? '1' : '0.6';
+    }
+  }
+
+  function loadSet(key, fallbackArr) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return new Set(fallbackArr);
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return new Set(fallbackArr);
+      return new Set(arr);
+    } catch (_) {
+      return new Set(fallbackArr);
+    }
+  }
+
+  function saveSet(key, setObj) {
+    try { localStorage.setItem(key, JSON.stringify(Array.from(setObj))); } catch (_) {}
+  }
+
+  function colorForRisk(risk) {
+    const r = (risk || '').toLowerCase();
+    if (r === 'critical') return '#b10000';
+    if (r === 'high') return '#ff6a00';
+    if (r === 'medium') return '#e6c200';
+    return '#2e8b57';
+  }
+
+  function radiusForRip(rip) {
+    const n = Number(rip || 0);
+    return Math.max(5, Math.min(16, 4 + Math.log2(n + 1) * 3));
+  }
+
+  function selectedRisks() {
+    return new Set(Array.from(document.querySelectorAll('.risk-filter:checked')).map(x => x.value));
+  }
+
+  function selectedAttacks() {
+    const boxes = document.querySelectorAll('.attack-filter');
+    if (!boxes.length) return null; // no UI yet
+    return new Set(Array.from(boxes).filter(b => b.checked).map(b => b.value));
+  }
+
+  function applyClientFilters(data) {
+    const rSel = selectedRisks();
+    const aSel = selectedAttacks();
+    return data.filter(m => {
+      const r = (m.risk || 'low').toLowerCase();
+      const a = (m.attack || 'unknown');
+      if (!rSel.has(r)) return false;
+      if (aSel && !aSel.has(a)) return false;
+      return true;
+    });
+  }
+
+  const flows = document.getElementById('flows');
+  const flowStatus = document.getElementById('flowStatus');
+  const pickTarget = document.getElementById('pickTarget');
+  const routes = L.layerGroup().addTo(map);
+  let destination = Atlas.savedPoint();
+  let picking = false;
+  let previousRoutes;
+  document.getElementById('map').addEventListener('keydown', e => {
+    if (e.key === 'Escape' && picking) updateRoutes();
+  });
+
+  function drawRoutes(points, fit = false) {
+    if (picking) return;
+    const demo = flows.value === 'demo' || (flows.value === 'auto' && !lastData.length && !location.search && !destination);
+    const target = demo ? [41.9,12.5] : destination;
+    const sources = demo ? Atlas.demo.map(([lat,lon],i) => ({lat, lon, attack:
+      ['nmap_scan','ssh_spray','http_flood','ddos','web_attack'][i],
+        risk:['low','medium','high','critical','high'][i]})) : points
+      .slice().sort((a,b) => (b.last_seen || '').localeCompare(a.last_seen || '')).slice(0,60);
+    const key = JSON.stringify([flows.value, target, demo, sources]);
+    if (previousRoutes === key && !fit) return;
+    previousRoutes = key;
+    routes.clearLayers();
+    const summary = document.getElementById('targetSummary');
+    summary.replaceChildren();
+    if (flows.value === 'off') {
+      flowStatus.textContent = 'Animazione in pausa';
+      return;
+    }
+    const {paths,targets} = Atlas.animate(routes,sources,target,demo);
+    if (!demo) {
+      const seen = new Set();
+      for (const point of sources) {
+        if (!point.destination_ip || seen.has(point.destination_ip)) continue;
+        seen.add(point.destination_ip);
+        const row = document.createElement('div');
+        const geo = point.target;
+        row.textContent = [point.destination_ip,geo?.label,geo?.method || 'Posizione ignota',
+          geo?.radius ? 'Raggio stimato ' + geo.radius + ' km' : ''].filter(Boolean).join(' · ');
+        summary.append(row);
+      }
+    }
+    flowStatus.textContent = demo ? 'Demo · cinque sorgenti simulate verso Roma'
+      : paths + ' percorsi · ' + targets + ' destinazioni visibili' +
+        (destination ? ' · destinazioni locali sulla posizione del server' : '') +
+        (!paths ? ' · Mancano coordinate di origine o arrivo. Puoi scegliere Demo.' : '');
+  }
+
+  function updateRoutes() {
+    picking = false;
+    pickTarget.textContent = 'Scegli destinazione';
+    previousRoutes = null;
+    renderMarkers(lastData);
+    if (shell.matches(':fullscreen,.expanded')) fillScreen();
+    else map.fitBounds(Atlas.world, {padding:[6,8]});
+  }
+  document.getElementById('resetTarget').onclick = () => {
+    localStorage.removeItem('nsmDestination');
+    destination = Atlas.savedPoint();
+    updateRoutes();
+  };
+  flows.addEventListener('change', updateRoutes);
+  pickTarget.addEventListener('click', () => {
+    if (picking) return updateRoutes();
+    picking = true;
+    pickTarget.textContent = 'Annulla';
+    flowStatus.textContent = 'Tocca la mappa nel punto di arrivo';
+  });
+  map.on('click', event => {
+    if (!picking) return;
+    if (Math.abs(event.latlng.lat) > 90) return;
+    destination = [event.latlng.lat, event.latlng.wrap().lng];
+    localStorage.setItem('nsmDestination', JSON.stringify(destination));
+    if (flows.value === 'off') flows.value = 'filtered';
+    updateRoutes();
+  });
+
+  function renderMarkers(data) {
+    const risks = selectedRisks();
+    const visible = getMode() === 'country'
+      ? data.filter(m => risks.has(m.risk.toLowerCase())) : data;
+    const paths = getMode() === 'country'
+      ? visible.map(m => ({...m,attack:m.top_attack}))
+      : data.flatMap(m => m.paths || [m]);
+    const routePoints = getMode() === 'country' ? paths : applyClientFilters(paths);
+    drawRoutes(routePoints);
+    if(getMode()==='country') return renderCountryMarkers(visible);
+    clearCountries();
+
+    layer.clearLayers();
+    const bounds = [];
+
+    const byIp = new Map();
+    for (const point of routePoints) {
+      if (point.lat != null && point.lon != null && !byIp.has(point.ip)) byIp.set(point.ip,point);
+    }
+    const filtered = data.filter(m => byIp.has(m.ip)).map(m => ({...m,...byIp.get(m.ip)}));
+    document.getElementById('markerCount').textContent = String(filtered.length);
+
+    const colorOf = Atlas.worstByOrigin(routePoints);
+    filtered.forEach(m => {
+      const marker = L.circleMarker([m.lat, m.lon], {
+        radius: radiusForRip(m.rip),
+        color: colorOf(m),
+        weight: 2,
+        fillColor: colorOf(m),
+        fillOpacity: 0.55
+      }).addTo(layer);
+
+      marker.on('click', () => { if (!picking) NSMAlerts.show(m.ip); });
+
+      bounds.push([m.lat, m.lon]);
+    });
+
+    if (flows.value === 'off' && !firstFitDone && bounds.length) {
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 6 });
+      firstFitDone = true;
+    }
+  }
+
+  async function refresh() {
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('mode', getMode());
+      const r = await fetch('/api/markers?' + u.searchParams.toString(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      lastData = Array.isArray(data) ? data : [];
+
+      // Build attack type filter UI dynamically (once we know what's in the data)
+      if(getMode()==='ip'){
+        const types = Array.from(new Set(lastData.flatMap(m => m.paths || [m]).map(x => x.attack || 'unknown'))).sort();
+        if (types.join('|') !== knownAttackTypes.join('|')) {
+          knownAttackTypes = types;
+          buildAttackFilters(types, lastData);
+        }
+      } else {
+        // In country mode we keep the filters UI but it's optional.
+        knownAttackTypes = [];
+        const el = document.getElementById('attackFilters');
+        if(el){ el.innerHTML = '<div class="legend-note">Modalità Nazione: filtri per tipo disabilitati</div>'; }
+      }
+
+      renderMarkers(lastData);
+      setStatus('ok');
+    } catch (e) {
+      console.warn('refresh failed', e);
+      setStatus('err');
+    }
+  }
+
+
+
+  // Country mode: each nation involved gets its own fill colour.
+  const countryPalette = ['#ff5d73','#ffb020','#3ddc84','#b07cff','#ff7ad9','#f2e34c','#22c7e8',
+                          '#ff8a3d','#8bd33f','#6f8cff','#e0605a','#2fd3b5','#d9a066','#c2c9ff'];
+  const countryColors = new Map();
+  const countryLayer = L.layerGroup().addTo(map);
+  map.createPane('countries').style.zIndex = 250;
+  const countryKey = document.getElementById('countryKey');
+  let borders, countrySignature;
+  function loadBorders() {
+    borders ||= fetch('/static/vendor/countries.json')
+      .then(r => { if (!r.ok) throw Error(r.status); return r.json(); })
+      .catch(error => { borders = null; throw error; });
+    return borders;
+  }
+  function insideRing(lon, lat, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length-1; i < ring.length; j = i++) {
+      const [ax,ay] = ring[i], [bx,by] = ring[j];
+      if ((ay > lat) !== (by > lat) && lon < (bx-ax)*(lat-ay)/(by-ay)+ax) inside = !inside;
+    }
+    return inside;
+  }
+  function findCountry(features, item) {
+    const wanted = String(item.country).trim().toLowerCase();
+    return features.find(f => f.properties.names.some(n => n.toLowerCase() === wanted))
+      || features.find(f => f.geometry.coordinates.some(poly => insideRing(item.lon,item.lat,poly[0])));
+  }
+  function colorFor(name) {
+    if (!countryColors.has(name)) countryColors.set(name, countryPalette[countryColors.size % countryPalette.length]);
+    return countryColors.get(name);
+  }
+  function clearCountries() {
+    countrySignature = null;
+    countryLayer.clearLayers();
+    countryKey.hidden = true;
+  }
+  async function drawCountries(list) {
+    const signature = JSON.stringify(list.map(x => [x.country,x.count]));
+    if (signature === countrySignature) return;
+    countrySignature = signature;
+    let data;
+    try { data = await loadBorders(); }
+    catch { countrySignature = null; countryKey.hidden = false; countryKey.textContent = 'Confini delle nazioni non disponibili'; return; }
+    if (countrySignature !== signature) return;   // mode or data changed while loading
+    countryLayer.clearLayers();
+    countryKey.replaceChildren();
+    countryKey.hidden = !list.length;
+    for (const item of [...list].sort((a,b) => b.count-a.count || a.country.localeCompare(b.country))) {
+      const color = colorFor(item.country);
+      const feature = findCountry(data.features, item);
+      if (feature) {
+        const tip = document.createElement('span');
+        tip.textContent = item.country + ' · IP unici: ' + item.count;
+        L.geoJSON(feature, {pane:'countries', style:{color:'#ffffff', weight:1, fillColor:color, fillOpacity:.72}})
+          .bindTooltip(tip, {sticky:true}).addTo(countryLayer);
+      }
+      const row = document.createElement('div');
+      const swatch = document.createElement('i');
+      swatch.style.background = color;
+      row.append(swatch, document.createTextNode(item.country + ' · ' + item.count));
+      countryKey.append(row);
+    }
+  }
+
+  function renderCountryMarkers(data){
+    layer.clearLayers();
+    const list = Array.isArray(data) ? data : [];
+    document.getElementById('markerCount').textContent = String(list.length);
+    drawCountries(list.filter(x => x.lat != null && x.lon != null && Number(x.count) > 0));
+
+    for(const x of list){
+      if(x.lat == null || x.lon == null) continue;
+      const count = Number(x.count || 0);
+      if(!count) continue;
+
+      const marker = L.circleMarker([x.lat, x.lon], {
+        radius: Math.max(4, Math.min(10, 3 + Math.sqrt(count))),
+        color: '#ffffff', weight: 1.5, fillColor: Atlas.riskColor(x.risk), fillOpacity: 1,
+      }).addTo(layer);
+
+      const link = x.filter_url ? `<div style="margin-top:6px;"><a href="${x.filter_url}">Apri lista (filtra per ${escapeHtml(x.country)})</a></div>` : '';
+      marker.bindPopup(
+        `<div style="min-width:220px;">
+          <div style="font-weight:900;">${escapeHtml(x.country)}</div>
+          <div style="opacity:.9; font-size:12px;">IP unici: <b>${count}</b></div>
+          <div style="opacity:.9; font-size:12px;">Rischio massimo: <b>${escapeHtml(x.risk || 'Low')}</b></div>
+          <div style="opacity:.9; font-size:12px;">Top tipo: <b>${escapeHtml(x.top_attack_label || x.top_attack || 'unknown')}</b></div>
+          ${link}
+        </div>`
+      );
+    }
+  }
+  function setStatus(state) {
+    const el = document.getElementById('liveStatus');
+    const pill = document.getElementById('livePill');
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2,'0');
+    const mm = String(now.getMinutes()).padStart(2,'0');
+    const ss = String(now.getSeconds()).padStart(2,'0');
+    el.textContent = `${hh}:${mm}:${ss}`;
+    if (state === 'ok') {
+      pill.textContent = 'LIVE';
+      pill.classList.remove('pill-err');
+      pill.classList.add('pill-ok');
+    } else {
+      pill.textContent = 'OFF';
+      pill.classList.remove('pill-ok');
+      pill.classList.add('pill-err');
+    }
+  }
+
+  function buildAttackFilters(types, data) {
+    const container = document.getElementById('attackFilters');
+    container.innerHTML = '';
+
+    // default selection: all, or load saved
+    const defaultSet = new Set(types);
+    const saved = loadSet(LS_ATTACK, Array.from(defaultSet));
+    // keep only existing
+    const sel = new Set(Array.from(saved).filter(x => defaultSet.has(x)));
+
+    const labelByType = new Map();
+    for (const m of data.flatMap(item => item.paths || [item])) {
+      if (m.attack) labelByType.set(m.attack, window.typeLabels[m.attack] || m.attack_label || m.attack);
+    }
+
+    types.forEach(t => {
+      const row = document.createElement('label');
+      row.className = 'legend-chk attack-key ' + t;
+      row.style.setProperty('--tone', Atlas.hue(t));
+      row.innerHTML = `<input type="checkbox" class="attack-filter" value="${escapeHtml(t)}"><span title="${escapeHtml(labelByType.get(t)||t)}">${escapeHtml(labelByType.get(t)||t)}</span>`;
+      const cb = row.querySelector('input');
+      cb.checked = sel.has(t);
+      cb.addEventListener('change', () => {
+        const cur = new Set(Array.from(document.querySelectorAll('.attack-filter:checked')).map(x => x.value));
+        saveSet(LS_ATTACK, cur);
+        renderMarkers(lastData);
+      });
+      container.appendChild(row);
+    });
+
+    document.getElementById('btnAll').onclick = (e) => {
+      e.preventDefault();
+      document.querySelectorAll('.attack-filter').forEach(cb => cb.checked = true);
+      saveSet(LS_ATTACK, new Set(types));
+      renderMarkers(lastData);
+    };
+    document.getElementById('btnNone').onclick = (e) => {
+      e.preventDefault();
+      document.querySelectorAll('.attack-filter').forEach(cb => cb.checked = false);
+      saveSet(LS_ATTACK, new Set());
+      renderMarkers(lastData);
+    };
+  }
+
+  // Persist risk filters
+  (function initRiskFilters(){
+    const defaults = ['critical','high','medium','low'];
+    const saved = loadSet(LS_RISK, defaults);
+    document.querySelectorAll('.risk-filter').forEach(cb => {
+      cb.checked = saved.has(cb.value);
+      cb.addEventListener('change', () => {
+        const cur = new Set(Array.from(document.querySelectorAll('.risk-filter:checked')).map(x => x.value));
+        saveSet(LS_RISK, cur);
+        renderMarkers(lastData);
+      });
+    });
+  })();
+
+  updateModeUI();
+  document.getElementById('btnModeIp').onclick = () => setMode('ip');
+  document.getElementById('btnModeCountry').onclick = () => setMode('country');
+  refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+</script>
+<script src="/static/measures.js?v={{ nsm_version }}"></script>
+<script src="/static/alerts.js?v={{ nsm_version }}"></script>
+
+{% endblock %}

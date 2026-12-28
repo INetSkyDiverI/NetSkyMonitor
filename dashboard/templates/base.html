@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <script>window.typeLabels = {{ attack_labels|tojson }}; window.attackColors = {{ attack_colors|tojson }}; window.serverSite = {{ server_site|tojson }};</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NetSkyMonitor · v{{ nsm_version }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=nsm_version) }}" />
+  <link rel="stylesheet" href="/static/css/console.css?v={{ nsm_version }}">
+  <style>
+    {% for kind, tone in attack_colors.items() %}
+    .badge.badge-type.{{ kind }} { --tone: {{ tone }}; }
+    {% endfor %}
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/?intro=1" title="Rivedi la schermata iniziale">
+    <img class="brand-wordmark" src="{{ url_for('static', filename='img/netskymonitor-wordmark.png') }}" alt="NetSkyMonitor" />
+    <div class="brand-meta">
+      <div class="brand-version">v{{ nsm_version }}</div>
+    </div>
+  </a>
+
+  <nav class="primary-nav" aria-label="Navigazione principale">
+    {% for path, label in [('/dashboard', 'Panoramica'), ('/map', 'Mappa'), ('/charts', 'Analisi'), ('/http-ddos', 'HTTP DDoS')] %}
+      <a href="{{ path }}{% if request.path in ['/dashboard', '/map', '/charts', '/http-ddos'] and request.query_string %}?{{ request.query_string.decode() }}{% endif %}"
+         {% if request.path == path %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="topbar-right">
+    <time id="consoleTime" aria-label="Ora locale"></time>
+    <div class="server-name">{{ server_name }}</div>
+    <div id="systemState" class="network-status" data-state="{{ server_status }}" title="Rischio alto o critico negli ultimi 5 minuti">{{ {'NORMAL':'Regolare','ALERT':'Allerta'}.get(server_status,'Dati assenti') }}</div>
+  </div>
+</header>
+
+<main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Confirm modal (used by mitigation buttons) -->
+  <div id="confirmOverlay" class="modal-overlay hidden" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="confirmTitle">Conferma azione</div>
+          <div class="modal-sub" id="confirmSub">Verifica cosa verrà eseguito, poi conferma.</div>
+        </div>
+        <button class="btn btn-x" type="button" onclick="if(window.__nsmConfirmClose){window.__nsmConfirmClose();}" aria-label="Chiudi">✕</button>
+      </div>
+
+      <pre class="modal-pre" id="confirmBody"></pre>
+
+      <div class="modal-foot">
+        <div class="modal-status" id="confirmStatus"></div>
+        <div class="modal-actions">
+          <button class="btn" type="button" onclick="if(window.__nsmConfirmCancel){window.__nsmConfirmCancel();}">Annulla</button>
+          <button class="btn danger" id="confirmOkBtn" type="button" onclick="if(window.__nsmConfirmOk){window.__nsmConfirmOk();}">OK, applica</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Lightweight confirm modal (no dependencies). Pages can call window.nsmConfirm({...}).
+    (function(){
+      const overlay = document.getElementById('confirmOverlay');
+      const titleEl = document.getElementById('confirmTitle');
+      const subEl = document.getElementById('confirmSub');
+      const bodyEl = document.getElementById('confirmBody');
+      const statusEl = document.getElementById('confirmStatus');
+      const okBtn = document.getElementById('confirmOkBtn');
+
+      function setHidden(isHidden){
+        if(!overlay) return;
+        overlay.classList.toggle('hidden', isHidden);
+        overlay.setAttribute('aria-hidden', isHidden ? 'true' : 'false');
+        document.body.classList.toggle('modal-open', !isHidden);
+      }
+
+      let opener;
+      let listeners;
+      function close(){
+        listeners?.abort();
+        document.querySelector('main').inert = false;
+        opener?.focus();
+        // reset
+        if(statusEl) statusEl.textContent = '';
+        if(okBtn) okBtn.disabled = false;
+        setHidden(true);
+      }
+
+      function setStatus(txt){
+        if(statusEl) statusEl.textContent = txt || '';
+      }
+
+      function open(opts){
+        const o = opts || {};
+        if(titleEl) titleEl.textContent = o.title || 'Conferma azione';
+        if(subEl) subEl.textContent = o.sub || 'Verifica cosa verrà eseguito, poi conferma.';
+        if(bodyEl) bodyEl.textContent = o.body || '';
+        setStatus(o.status || '');
+        if(okBtn) okBtn.disabled = false;
+
+        // handlers (exposed for the X/Buttons already in markup)
+        window.__nsmConfirmClose = close;
+        window.__nsmConfirmCancel = function(){
+          try { if(typeof o.onCancel === 'function') o.onCancel(); } catch(e){}
+          close();
+        };
+        window.__nsmConfirmOk = async function(){
+          if(okBtn) okBtn.disabled = true;
+          try {
+            if(typeof o.onOk === 'function') {
+              await o.onOk({ setStatus });
+            }
+          } finally {
+            if(okBtn) okBtn.disabled = false;
+          }
+        };
+
+        opener = document.activeElement;
+        document.querySelector('main').inert = true;
+        setHidden(false);
+        overlay.querySelector('.btn-x').focus();
+        listeners = new AbortController();
+
+        // close on ESC / click outside
+        const onKey = function(ev){
+          if(ev.key === 'Escape'){
+            if(window.__nsmConfirmCancel){ window.__nsmConfirmCancel(); }
+          }
+        };
+        const onClick = function(ev){
+          if(ev.target === overlay){
+            if(window.__nsmConfirmCancel){ window.__nsmConfirmCancel(); }
+          }
+        };
+        window.addEventListener('keydown', onKey, { signal: listeners.signal });
+        overlay.addEventListener('click', onClick, { signal: listeners.signal });
+      }
+
+      window.nsmConfirm = open;
+    })();
+  </script>
+<script>
+  const clockReadout = document.getElementById('consoleTime');
+  function refreshClock() {clockReadout.textContent = new Date().toLocaleTimeString('it-IT');}
+  refreshClock();
+  setInterval(refreshClock,1000);
+</script>
+</body>
+</html>

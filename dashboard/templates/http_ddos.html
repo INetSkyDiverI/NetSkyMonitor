@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page">
+  <header class="header">
+    <h2>Richieste HTTP distribuite</h2>
+    <div class="meta">
+      <div>Path colpiti da <b>più IP</b> con HTTP Flood confermato.</div>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/dashboard">Dashboard</a><a class="btn" href="/charts">Grafici</a><a class="btn" href="/map">Mappa</a>
+    </div>
+  </header>
+
+  <details class="panel guidance">
+    <summary>Azione consigliata · Verifica il carico del servizio</summary>
+    <p>Confronta le richieste al secondo con latenza ed errori del percorso. Verifica se gli IP appartengono a un proxy condiviso prima di applicare limiti temporanei.</p>
+  </details>
+  <div class="table-scroll" role="region" aria-label="Target HTTP DDoS" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th>Target Path</th>
+          <th># IP</th>
+          <th>Tot Requests</th>
+          <th>Max RPS</th>
+          <th>IP (sample)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in ddos %}
+        <tr>
+          <td>
+            <a href="/http-ddos/target?path={{ row.target_path|urlencode }}" title="Apri dettaglio target">
+              <span class="badge badge-type http_flood">{{ row.target_path }}</span>
+            </a>
+          </td>
+          <td>{{ row.ip_count }}</td>
+          <td>{{ row.total_reqs }}</td>
+          <td>{{ row.max_rps }}</td>
+          <td style="max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            {{ row.ips|join(', ') }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if ddos|length == 0 %}
+    <div class="hint">Nessuna correlazione HTTP DDoS trovata (aumenta il traffico o abbassa le soglie).</div>
+  {% endif %}
+</div>
+
+{% endblock %}

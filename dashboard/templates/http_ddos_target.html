@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page">
+  <header class="header">
+    <h2>Dettaglio del percorso HTTP</h2>
+
+    <div class="meta">
+      
+      {% if target_path %}
+        <div><span class="badge badge-type http_flood">{{ target_path }}</span></div>
+
+        {% if rows|length > 0 %}
+        <div class="summary" style="margin-top:10px;">
+          <span class="badge" title="Numero di IP unici che colpiscono il target">IP: {{ tot_ips }}</span>
+          <span class="badge" title="Somma delle richieste (stima) sul target">Tot Req: {{ tot_req }}</span>
+          <span class="badge" title="Requests/sec massimo tra gli IP del target">Max RPS: {{ max_rps }}</span>
+        </div>
+        {% endif %}
+      {% else %}
+        <div>Nessun target selezionato.</div>
+      {% endif %}
+
+    </div>
+
+    <div class="actions">
+      
+      {% if rows|length > 0 %}
+      <a class="btn" href="{{ map_url }}">🌍 Apri mappa (IP target)</a>
+      {% endif %}
+<a class="btn" href="/http-ddos">← HTTP DDoS</a>
+      <a class="btn" href="/dashboard">Dashboard</a><a class="btn" href="/charts">Grafici</a><a class="btn" href="/map">Mappa</a>
+    </div>
+  </header>
+
+  {% if not target_path %}
+    <div class="hint">Seleziona un target dalla pagina HTTP DDoS.</div>
+  {% elif rows|length == 0 %}
+    <div class="hint">Nessun IP trovato per questo target.</div>
+  {% else %}
+  <details class="panel guidance">
+    <summary>Azione consigliata · Verifica il carico del servizio</summary>
+    <p>Confronta le richieste al secondo con latenza ed errori del percorso. Verifica se gli IP appartengono a un proxy condiviso prima di applicare limiti temporanei.</p>
+  </details>
+  <div class="table-scroll" role="region" aria-label="IP associati al target" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th>IP</th>
+          <th>Hostname</th>
+          <th>Livello</th>
+          <th>RIP</th>
+          <th>Requests/sec</th>
+          <th>Score</th>
+          <th>Dettagli</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.ip }}</td>
+          <td>{{ r.hostname }}</td>
+          <td><span class="badge badge-risk {{ r.risk|lower }}">{{ r.risk }}</span></td>
+          <td class="{% if r.rip > 5 %}blink{% endif %}">{{ r.rip }}</td>
+          <td>{{ r.rps }}</td>
+          <td>{{ r.score }}</td>
+          <td><a href="{{ r.detail_url }}">Apri</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+</div>
+
+{% endblock %}

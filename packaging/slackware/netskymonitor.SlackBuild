@@ -1,0 +1,29 @@
+#!/bin/bash
+# Slackware 15.0 package. Requires libmaxminddb (SlackBuilds.org) already installed.
+# The dashboard needs Flask: pip3 install flask
+# Usage (as root): put netskymonitor-$VERSION.tar.gz here, then ./netskymonitor.SlackBuild
+cd "$(dirname "$0")" || exit 1
+CWD=$(pwd)
+
+PRGNAM=netskymonitor
+VERSION=${VERSION:-2.10.0}
+BUILD=${BUILD:-1}
+TAG=${TAG:-_NSD}
+ARCH=${ARCH:-$(uname -m)}
+TMP=${TMP:-/tmp/SBo}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/tmp}
+
+set -e
+rm -rf "$PKG" "$TMP/NetSkyMonitor-$VERSION"
+mkdir -p "$TMP" "$PKG/install" "$OUTPUT"
+cd "$TMP"
+tar xf "$CWD/$PRGNAM-$VERSION.tar.gz"
+cd "NetSkyMonitor-$VERSION"
+make
+sh packaging/common/install.sh "$PKG"
+strip --strip-unneeded "$PKG/usr/lib/netskymonitor/netskymonitor"
+mv "$PKG/usr/share/doc/netskymonitor" "$PKG/usr/share/doc/$PRGNAM-$VERSION"
+cat "$CWD/slack-desc" > "$PKG/install/slack-desc"
+cd "$PKG"
+/sbin/makepkg -l y -c n "$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.txz"

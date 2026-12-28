@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NetSkyMonitor · v{{ nsm_version }}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/console.css?v={{ nsm_version }}">
+</head>
+<body class="splash">
+  <script>window.attackColors = {{ attack_colors|tojson }};</script>
+  <a class="splash-screen" href="/dashboard" aria-label="Apri la dashboard">
+    <div id="introMap" aria-hidden="true"></div>
+    <h1><img src="{{ url_for('static',filename='img/netskymonitor-wordmark.png') }}" width="608" height="103" alt="NetSkyMonitor"></h1>
+    <div class="splash-loading" role="progressbar" aria-label="Caricamento" style="--delay:{{ seconds }}s"><i></i></div>
+  </a>
+  <script>setTimeout(() => location.replace('/dashboard'), {{ seconds }} * 1000);</script>
+  {% include 'atlas.html' %}
+  <script>Atlas.preview('introMap')();</script>
+</body>
+</html>

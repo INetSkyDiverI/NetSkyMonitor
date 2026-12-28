@@ -1,0 +1,8 @@
+NetSkyMonitor per Slackware 15.0
+
+1. Installa libmaxminddb da SlackBuilds.org e Flask (pip3 install flask).
+2. Scarica il sorgente in questa cartella:
+   wget -O netskymonitor-2.10.0.tar.gz \
+     https://github.com/INetSkyDiverI/NetSkyMonitor/archive/refs/tags/v2.10.0.tar.gz
+3. Come root: ./netskymonitor.SlackBuild
+4. installpkg /tmp/netskymonitor-2.10.0-*.txz

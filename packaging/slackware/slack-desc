@@ -1,0 +1,11 @@
+netskymonitor: netskymonitor (network security monitor)
+netskymonitor:
+netskymonitor: Detects port scans, brute force, floods and web probes.
+netskymonitor: Terminal UI (ncurses) and web dashboard with a live map,
+netskymonitor: IP details and temporary blocking with nftables.
+netskymonitor:
+netskymonitor: Requires: libpcap, libmaxminddb, python3, Flask, nftables.
+netskymonitor:
+netskymonitor: Homepage: https://github.com/INetSkyDiverI/NetSkyMonitor
+netskymonitor:
+netskymonitor:

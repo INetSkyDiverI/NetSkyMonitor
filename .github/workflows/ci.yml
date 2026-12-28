@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian 12
+            image: debian:12
+            deps: apt-get update && apt-get install -y build-essential libpcap-dev libncurses-dev libmaxminddb-dev mmdb-bin python3 python3-flask
+          - name: Arch Linux
+            image: archlinux:latest
+            deps: pacman -Syu --noconfirm --needed base-devel libpcap ncurses libmaxminddb python python-flask
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.deps }}
+      - uses: actions/checkout@v4
+      - run: make
+      - run: sh tests/detection.sh

@@ -1,0 +1,25 @@
+# Maintainer: NetSkyDiver <256845479+INetSkyDiverI@users.noreply.github.com>
+pkgname=netskymonitor
+pkgver=2.10.0
+pkgrel=1
+pkgdesc="Network security monitor with terminal UI and web dashboard"
+arch=('x86_64' 'aarch64')
+url="https://github.com/INetSkyDiverI/NetSkyMonitor"
+license=('MIT')
+depends=('libpcap' 'ncurses' 'libmaxminddb' 'python' 'python-flask' 'nftables' 'iproute2' 'sudo')
+makedepends=('gcc' 'make')
+optdepends=('geoipupdate: download the GeoLite2 databases')
+options=('!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "NetSkyMonitor-$pkgver"
+  make
+}
+
+package() {
+  cd "NetSkyMonitor-$pkgver"
+  sh packaging/common/install.sh "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,637 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="page dashboard-page">
+  <header class="header">
+    <div class="dashboard-heading">
+      <div class="dashboard-title">
+        <h1>Panoramica della rete</h1>
+        <span class="pill pill-ok" id="dashLivePill" role="status">LIVE</span>
+        <span class="dashboard-refresh">Ultimo aggiornamento: <b id="dashLast">—</b></span>
+        <button class="btn" id="dashLiveToggle" type="button">Metti in pausa</button>
+      </div>
+
+    </div>
+
+  </header>
+  <div class="metrics">
+    {% for key, label in [('events','Eventi registrati'),('total','Sorgenti'),('recent','Sorgenti · ultimi 5 min'),('urgent','Rischio alto o critico · 5 min')] %}
+      <div><span>{{ label }}</span><strong id="metric-{{ key }}">{{ summary[key] }}</strong></div>
+    {% endfor %}
+  </div>
+  <div class="overview-grid">
+    <section class="panel map-preview">
+      <div class="panel-head"><h2>Origine degli eventi</h2><a href="/map{{ '?' ~ request.query_string.decode() if request.query_string else '' }}">Espandi mappa ↗</a></div>
+      <div id="previewMap" aria-label="Mappa dei rilevamenti e delle destinazioni"></div>
+      <div class="map-caption" id="previewState">Caricamento delle sorgenti…</div>
+    </section>
+    <section class="panel guidance">
+      <div class="panel-head"><h2>Azioni consigliate</h2><span id="actionWindow"></span></div>
+      <div id="actionList"></div>
+    </section>
+  </div>
+  <section class="panel activity">
+    <div class="panel-head"><h2>Ultimi eventi</h2><span id="eventWindow" role="status">Sincronizzazione…</span></div>
+    <div id="eventStream" aria-label="Cronologia delle rilevazioni"></div>
+  </section>
+  <header class="header tools">
+    <div class="panel-head">
+      <h2>Registro degli IP</h2>
+      <button class="btn" type="button" aria-controls="filterPanel" aria-expanded="{{ 'true' if selected_attacks or selected_layers or only_rip5 else 'false' }}"
+              onclick="const form=document.getElementById('filterPanel'); form.hidden=!form.hidden;this.setAttribute('aria-expanded',String(!form.hidden))">Filtri · {{ selected_attacks|length + selected_layers|length + (1 if only_rip5 else 0) }}</button>
+    </div>
+    <form method="get" class="filters" id="filterPanel" {% if not selected_attacks and not selected_layers and not only_rip5 %}hidden{% endif %}>
+      <input type="hidden" name="limit" value="{{ limit }}">
+      <input type="hidden" name="sort" value="{{ sort }}">
+      <input type="hidden" name="dir" value="{{ direction }}">
+      {% for country in request.args.getlist('country') %}
+        <input type="hidden" name="country" value="{{ country }}">
+      {% endfor %}
+      <div class="filters-group">
+        <b>Tipo:</b>
+        {% set types = attack_labels.keys() %}
+        {% for t in types %}
+          <label class="chk">
+            <input type="checkbox" name="attack" value="{{ t }}"
+                   {% if selected_attacks and (t in selected_attacks) %}checked{% endif %}
+                   onchange="this.form.submit()">
+            <span title="{{ attack_labels.get(t, t) }}">{{ attack_labels.get(t, t) }}</span>
+          </label>
+        {% endfor %}
+      </div>
+
+      <div class="filters-group">
+        <b>Layer:</b>
+        <label class="chk">
+          <input type="checkbox" name="layer" value="L7"
+                 {% if selected_layers and ('L7' in selected_layers) %}checked{% endif %}
+                 onchange="this.form.submit()">
+          <span title="Applicativo (HTTP/login/web)">L7</span>
+        </label>
+        <label class="chk">
+          <input type="checkbox" name="layer" value="L3L4"
+                 {% if selected_layers and ('L3L4' in selected_layers) %}checked{% endif %}
+                 onchange="this.form.submit()">
+          <span title="Volumetrico (TCP/UDP/ICMP)">L3/L4</span>
+        </label>
+      </div>
+
+      <label class="chk">
+        <input type="checkbox" name="rip5" value="1"
+               {% if only_rip5 %}checked{% endif %}
+               onchange="this.form.submit()">
+        <span>RIP &gt; 5</span>
+      </label>
+
+      <a href="/dashboard" class="btn">Reset</a>
+
+      <div class="spacer"></div>
+
+      <label class="perpage">Mostra
+        <select id="perPage" onchange="setPerPage(this.value)">
+          <option value="10" {% if limit==10 %}selected{% endif %}>10</option>
+          <option value="20" {% if limit==20 %}selected{% endif %}>20</option>
+          <option value="50" {% if limit==50 %}selected{% endif %}>50</option>
+        </select>
+        risultati
+      </label>
+
+    </form>
+
+    <div class="lookup">
+      <input type="search" id="lookup" placeholder="Cerca IP o hostname in questa pagina" aria-label="Cerca IP o hostname in questa pagina">
+      <output id="matches"></output>
+      <button type="button" class="btn" id="clearSelection">Deseleziona tutti</button>
+    </div>
+
+    <div class="actions">
+      <label class="chk">
+        <input type="checkbox" id="minRiskHigh" />
+        <span>Solo rischio alto o critico</span>
+      </label>
+
+      <button class="btn" onclick="exportSelected(false)">Esporta eventi selezionati</button>
+      <button class="btn" onclick="exportAggregated()">Esporta per IP</button>
+
+      <button type="button" class="btn danger" id="deleteSelected">Elimina eventi selezionati</button>
+      <button type="button" class="btn danger" id="deleteAll">Pulisci tutti gli eventi</button>
+
+      <span id="mitigateBadge" class="pill pill-ok" style="display:none; margin-left:auto;"></span>
+
+      <div class="mitigate">
+        <button class="btn danger" onclick="mitigate('block', 900)">Blocca 15 min</button>
+        <button class="btn danger" onclick="mitigate('block', 3600)">Blocca 1 ora</button>
+        <button class="btn" onclick="mitigate('rate', 900)">Limita</button>
+        <button class="btn" onclick="mitigate('whitelist', null)">Whitelist</button>
+        <button class="btn" onclick="mitigate('unblock', null)">Sblocca</button>
+      </div>
+
+    </div>
+  </header>
+
+  <details class="layer-help">
+    <summary>Che significa Layer?</summary>
+    <div class="layer-help-body">
+      <div>
+        <b>L7 (Applicativo)</b>: attacchi sul livello applicativo (HTTP), es. <i>HTTP Flood</i>, brute force login, web shell.
+        Tipicamente si analizzano con <b>requests/sec</b> e ripetizione del <b>target path</b>.
+      </div>
+      <div style="margin-top:8px;">
+        <b>L3/L4 (Volumetrico)</b>: attacchi sul livello rete/trasporto, es. SYN/UDP/ICMP flood.
+        Tipicamente si analizzano con <b>packets/bytes</b> e intensità di traffico.
+      </div>
+    </div>
+  </details>
+
+  <div class="table-scroll" role="region" aria-label="IP rilevati" tabindex="0">
+    <table>
+      <thead>
+        <tr>
+          <th></th><th><a href="?{{ sort_qs('ip') }}">IP{% if sort=='ip' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a></th><th><a href="?{{ sort_qs('hostname') }}">Hostname{% if sort=='hostname' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a></th><th><a href="?{{ sort_qs('attack_type') }}">Tipo{% if sort=='attack_type' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a></th>
+          <th>
+            <a href="?{{ sort_qs('layer') }}">Layer{% if sort=='layer' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a>
+            <span class="info" title="L7 (Applicativo): attacchi su HTTP/login/path.  L3/L4 (Volumetrico): traffico TCP/UDP/ICMP, spesso misurabile in pacchetti/byte.">ℹ️</span>
+          </th>
+          <th><a href="?{{ sort_qs('risk') }}">Livello{% if sort=='risk' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a></th><th><a href="?{{ sort_qs('rip') }}">RIP{% if sort=='rip' %} {{ "↑" if direction=="asc" else "↓" }}{% endif %}</a></th><th>Dettagli</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        {% for a in attackers %}
+        <tr data-ip="{{ a.ip }}" class="{% if a._is_new %}row-new{% endif %}">
+          <td><input type="checkbox" class="ip-check" value="{{ a.ip }}" aria-label="Seleziona {{ a.ip }}"></td>
+          <td>{{ a.ip }}</td>
+          <td>{{ a.hostname }}</td>
+          <td>
+            <span class="badge badge-type {{ a.attack_type }}" title="{{ attack_labels.get(a.attack_type, a.attack_type) }}">
+              {% if a.http_flood %}
+                <span class="flood-flag" title="HTTP Flood confermato • Target: {{ a.http_flood.target_path }} • RPS: {{ a.http_flood.req_per_sec }} • Score: {{ a.http_flood.score }}">RPS</span>
+              {% endif %}
+              {{ attack_labels.get(a.attack_type, a.attack_type) }}
+            </span>
+          </td>
+          <td>
+            <span class="badge badge-layer {{ a.layer|lower }}" title="{% if a.layer=='L7' %}Applicativo (HTTP/login/web){% elif a.layer=='L3L4' %}Volumetrico (TCP/UDP/ICMP){% else %}Non determinabile{% endif %}">
+              {{ a.layer }}
+            </span>
+          </td>
+          <td>
+            {% if a.layer == 'L3L4' and a.risk == 'Critical' %}
+              <span class="vol-flag" title="Volumetrico (L3/L4) critico"></span>
+            {% endif %}
+            <span class="badge badge-risk {{ a.risk|lower }}">{{ a.risk }}</span>
+          </td>
+          <td class="{% if a.rip > 5 %}blink{% endif %}">{{ a.rip }}</td>
+          <td><a href="/ip/{{ a.ip }}">Apri</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="table-empty">Nessun IP corrisponde ai filtri.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination">
+    {% if total_pages > 1 %}
+      <a class="page-link" href="?{{ qs_with(page=1) }}">«</a>
+      {% for p in range(1, total_pages + 1) %}
+        {% if p == page %}
+          <span class="page-cur">{{ p }}</span>
+        {% else %}
+          <a class="page-link" href="?{{ qs_with(page=p) }}">{{ p }}</a>
+        {% endif %}
+      {% endfor %}
+      <a class="page-link" href="?{{ qs_with(page=total_pages) }}">»</a>
+    {% endif %}
+    <span class="page-meta">Totale: {{ total_count }} IP</span>
+  </div>
+
+
+  <div class="hint">
+    Suggerimento: seleziona 1+ IP con le checkbox e usa “Export selezionati”.
+  </div>
+</div>
+
+{% include 'atlas.html' %}
+<script>
+  async function deleteEvents(body, question) {
+    if (!window.confirm(question + '\n\nViene salvata una copia di recupero nella cartella del progetto.')) return;
+    try {
+      const response = await fetch('/api/events/delete', {method:'POST',
+        headers:{'Content-Type':'application/json', 'X-NSM-Action':'delete-events'}, body:JSON.stringify(body)});
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || response.status);
+      window.location.reload();
+    } catch (error) {
+      window.alert('Eliminazione non riuscita: ' + error.message);
+    }
+  }
+  document.getElementById('deleteSelected').onclick = () => {
+    const ips = Array.from(document.querySelectorAll('.ip-check:checked'), box => box.value);
+    if (!ips.length) return window.alert('Seleziona almeno un IP nella tabella.');
+    deleteEvents({ips}, 'Eliminare tutti gli eventi di ' + ips.length + ' sorgenti selezionate?');
+  };
+  document.getElementById('deleteAll').onclick = () =>
+    deleteEvents({all:true}, 'Eliminare TUTTI gli eventi registrati?');
+</script>
+<script>
+  function setPerPage(v){
+  const qs = new URLSearchParams(window.location.search);
+  qs.set("limit", v);
+  qs.set("page", "1");
+  window.location.search = qs.toString();
+}
+
+async function mitigate(action, ttl){
+  const ips = getSelectedIps();
+  if(ips.length===0){ alert("Seleziona almeno un IP"); return; }
+
+  const payload = {ips: ips, action: action, reason: "manual"};
+  if(ttl!==null) payload.ttl = ttl;
+
+  const label = {
+    block: 'Blocca',
+    rate: 'Limita',
+    whitelist: 'Whitelist',
+    unblock: 'Sblocca'
+  }[action] || action;
+
+  const ttlLabel = (ttl === null || ttl === undefined) ? '—' : (Math.round(ttl/60) + ' minuti (' + ttl + 's)');
+  const lines = [];
+  lines.push('AZIONE: ' + label + (action === 'block' || action === 'rate' ? ('  •  TTL: ' + ttlLabel) : ''));
+  lines.push('IP selezionati: ' + ips.length);
+  lines.push('');
+  lines.push('COSA SUCCEDE:');
+  if(action === 'block') {
+    lines.push('- Verrà accodata una richiesta di BLOCCO (DROP) per ogni IP nella coda azioni del mitigator.');
+  } else if(action === 'rate') {
+    lines.push('- Verrà accodata una richiesta di LIMITAZIONE (rate-limit) per ogni IP nella coda azioni del mitigator.');
+  } else if(action === 'whitelist') {
+    lines.push('- Verrà accodata una richiesta di WHITELIST: l\'IP non verrà bloccato dalle regole automatiche.');
+  } else if(action === 'unblock') {
+    lines.push('- Verrà accodata una richiesta di SBLOCCO: rimozione dell\'IP da block/rate set.');
+  }
+  lines.push('- Il processo web NON applica iptables/nft direttamente: scrive una riga in actions.jsonl, poi il daemon root applica.');
+  lines.push('');
+  lines.push('PAYLOAD (verrà scritto in coda):');
+  lines.push(JSON.stringify(payload, null, 2));
+  lines.push('');
+
+	  // --- Anteprima regole/commands (per trasparenza nel popup) ---
+	  // Nota: il dashboard NON applica firewall. L'applicazione reale è demandata al daemon root.
+	  // Qui mostriamo un'anteprima delle "regole" tipiche (stile nftables) che un mitigator potrebbe applicare.
+	  // Se nel tuo daemon usi nomi diversi (set/chain), modifica questi template.
+	  const isV6 = (ip) => (typeof ip === 'string' && ip.indexOf(':') !== -1);
+	  const setName = (base, ip) => base + (isV6(ip) ? '6' : '4');
+	  const fmt = (s) => String(s);
+	  const rules = [];
+	  const maxShow = 8;
+	  rules.push('REGOLE (anteprima — esempio nftables):');
+	  if(action === 'block') {
+	    rules.push('- Blocca: aggiunta IP in set "' + setName('block', ips[0]||'') + '" con timeout');
+	    ips.slice(0, maxShow).forEach(ip => {
+	      rules.push('  nft add element inet netsky ' + setName('block', ip) + ' { ' + fmt(ip) + ' timeout ' + fmt(ttl) + 's }');
+	    });
+	  } else if(action === 'rate') {
+	    rules.push('- Limita: aggiunta IP in set "' + setName('rate', ips[0]||'') + '" con timeout (rate-limit in chain dedicata)');
+	    ips.slice(0, maxShow).forEach(ip => {
+	      rules.push('  nft add element inet netsky ' + setName('rate', ip) + ' { ' + fmt(ip) + ' timeout ' + fmt(ttl) + 's }');
+	    });
+	  } else if(action === 'whitelist') {
+	    rules.push('- Whitelist: aggiunta IP in set "' + setName('whitelist', ips[0]||'') + '" (bypass blocchi automatici)');
+	    ips.slice(0, maxShow).forEach(ip => {
+	      rules.push('  nft add element inet netsky ' + setName('whitelist', ip) + ' { ' + fmt(ip) + ' }');
+	    });
+	  } else if(action === 'unblock') {
+	    rules.push('- Sblocca: rimozione IP da block/rate (ed eventualmente whitelist, se previsto)');
+	    ips.slice(0, maxShow).forEach(ip => {
+	      rules.push('  nft delete element inet netsky ' + setName('block', ip) + ' { ' + fmt(ip) + ' }');
+	      rules.push('  nft delete element inet netsky ' + setName('rate', ip) + ' { ' + fmt(ip) + ' }');
+	      rules.push('  # opzionale: nft delete element inet netsky ' + setName('whitelist', ip) + ' { ' + fmt(ip) + ' }');
+	    });
+	  }
+	  if(ips.length > maxShow) rules.push('  ... (mostrati solo i primi ' + maxShow + ' IP)');
+	  lines.push(rules.join('\n'));
+	  lines.push('');
+  if(ips.length <= 25) {
+    lines.push('IP:');
+    ips.forEach(ip => lines.push('  - ' + ip));
+  } else {
+    lines.push('IP (prime 25):');
+    ips.slice(0, 25).forEach(ip => lines.push('  - ' + ip));
+    lines.push('  ...');
+  }
+
+  function showMitigateBadge(ok, msg){
+    const b = document.getElementById('mitigateBadge');
+    if(!b) return;
+    b.style.display = 'inline-flex';
+    b.textContent = msg;
+    b.classList.toggle('pill-ok', !!ok);
+    b.classList.toggle('pill-err', !ok);
+    clearTimeout(b.__t);
+    b.__t = setTimeout(() => { b.style.display = 'none'; }, 12000);
+  }
+
+  // If the modal helper isn't available for any reason, fall back to a native confirm.
+  if(!window.nsmConfirm){
+    const ok = window.confirm(lines.join('\n'));
+    if(!ok) return;
+    // direct apply
+    try {
+      const r = await fetch("/api/mitigate", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify(payload)
+      });
+      const j = await r.json();
+      if(!j.ok){
+        showMitigateBadge(false, '❌ ' + label + ' — errore');
+        alert('ERRORE: ' + (j.error || 'Errore mitigazione'));
+        return;
+      }
+      showMitigateBadge(true, '✅ ' + label + ' su ' + j.count + ' IP' + ((ttl!==null && ttl!==undefined) ? (' • ' + ttlLabel) : ''));
+      alert('OK ✅  Azione accodata su ' + j.count + ' IP');
+    } catch(e){
+      showMitigateBadge(false, '❌ ' + label + ' — richiesta fallita');
+      alert('ERRORE: ' + (e && e.message ? e.message : 'richiesta fallita'));
+    }
+    return;
+  }
+
+  window.nsmConfirm({
+    title: 'Conferma: ' + label,
+    sub: 'Quando premi OK, l\'azione verrà accodata al mitigator (root).',
+    body: lines.join('\n'),
+    onOk: async ({ setStatus }) => {
+      try {
+        setStatus('Invio richiesta...');
+        const r = await fetch("/api/mitigate", {
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body: JSON.stringify(payload)
+        });
+        const j = await r.json();
+        if(!j.ok){
+          setStatus('ERRORE: ' + (j.error || 'Errore mitigazione'));
+          showMitigateBadge(false, '❌ ' + label + ' — errore');
+          return;
+        }
+        setStatus('OK ✅  Azione accodata su ' + j.count + ' IP');
+        showMitigateBadge(true, '✅ ' + label + ' su ' + j.count + ' IP' + ((ttl!==null && ttl!==undefined) ? (' • ' + ttlLabel) : ''));
+        // chiudi dopo un attimo
+        setTimeout(() => { if(window.__nsmConfirmClose){ window.__nsmConfirmClose(); } }, 600);
+      } catch(e) {
+        setStatus('ERRORE: ' + (e && e.message ? e.message : 'richiesta fallita'));
+        showMitigateBadge(false, '❌ ' + label + ' — richiesta fallita');
+      }
+    }
+  });
+}
+
+function currentQuery() {
+    return window.location.search || "";
+  }
+
+  function getSelectedIps() {
+    return Array.from(document.querySelectorAll('.ip-check:checked')).map(cb => cb.value);
+  }
+
+  function exportSelected(allIfNone) {
+    const ips = getSelectedIps();
+    if (!allIfNone && ips.length === 0) {
+      alert('Seleziona almeno un IP');
+      return;
+    }
+
+    const params = [];
+    ips.forEach(ip => params.push('ip=' + encodeURIComponent(ip)));
+
+    // min_risk
+    if (document.getElementById('minRiskHigh').checked) {
+      params.push('min_risk=high');
+    }
+
+    window.location.href = '/export.csv' + (params.length ? ('?' + params.join('&')) : '');
+  }
+
+  function exportAggregated() {
+    const params = [];
+
+    // porta i filtri attuali (attack/rip5) nell'export aggregato
+    const qs = new URLSearchParams(window.location.search);
+    qs.forEach((v, k) => params.push(encodeURIComponent(k) + '=' + encodeURIComponent(v)));
+
+    if (document.getElementById('minRiskHigh').checked) {
+      params.push('min_risk=high');
+    }
+
+    window.location.href = '/export_agg.csv' + (params.length ? ('?' + params.join('&')) : '');
+  }
+
+  const showOrigins = Atlas.preview('previewMap');
+  function renderActivity(resp) {
+    const status = document.getElementById('systemState');
+    status.dataset.state = resp.server_status;
+    status.textContent = {ALERT:'Allerta', NORMAL:'Regolare'}[resp.server_status] || 'Dati assenti';
+    const list = document.getElementById('eventStream');
+    const events = resp.activity;
+    const key = JSON.stringify(events);
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    document.getElementById('eventWindow').textContent = events.some(e => e.recent)
+      ? 'Ultimi 5 minuti e storico' : 'Nessun evento negli ultimi 5 minuti';
+    const fragment = document.createDocumentFragment();
+    for (const e of events) {
+      const row = document.createElement('a');
+      row.href = e.detail;
+      row.className = 'event-row' + (e.recent ? ' recent' : '');
+      const time = new Date(e.seen);
+      const stamp = time.getFullYear() > 1 ? time.toLocaleString('it-IT', {day:'2-digit',
+        month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}) : 'Ora assente';
+      const risk = escapeHtml(e.risk);
+      row.innerHTML = `<time>${stamp}</time><span class="badge badge-type ${escapeHtml(e.attack)}">${escapeHtml(window.ATTACK_LABELS[e.attack] || e.attack)}</span>
+        <b>${escapeHtml(e.ip)}</b><span class="event-target">→ ${escapeHtml(e.destination)}</span>
+        <span class="badge badge-risk ${risk.toLowerCase()}">${risk}</span>`;
+      fragment.append(row);
+    }
+    list.replaceChildren(fragment);
+    if (!events.length) list.textContent = 'Nessun evento registrato.';
+  }
+  function renderOverview(summary) {
+    for (const key of ['total','recent','events','urgent']) {
+      document.getElementById('metric-' + key).textContent = summary[key].toLocaleString('it-IT');
+    }
+    const list = document.getElementById('actionList');
+    const key = JSON.stringify(summary.actions);
+    document.getElementById('actionWindow').textContent = summary.recent ? 'Ultimi 5 min' : 'Storico';
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    list.replaceChildren();
+    if (!summary.actions.length) list.textContent = 'Nessun evento nei filtri correnti. Verifica che la raccolta dei log sia attiva.';
+    for (const [index, action] of summary.actions.entries()) {
+      const row = document.createElement('details');
+      row.open = index === 0;
+      const title = document.createElement('summary');
+      title.textContent = action.title;
+      const step = document.createElement('p');
+      step.textContent = action.step;
+      const link = document.createElement('a');
+      link.href = action.url;
+      link.textContent = action.ip + ' · ' + action.risk + ' · Apri eventi →';
+      row.append(title, step, link);
+      list.append(row);
+    }
+  }
+  renderOverview({{ summary|tojson }});
+  const live = document.getElementById('dashLivePill');
+  const liveToggle = document.getElementById('dashLiveToggle');
+  let livePaused = false;
+  let refreshRequest = null;
+
+  function setLiveStatus(label, style) {
+    live.textContent = label;
+    live.classList.remove('pill-ok', 'pill-err');
+    if (style) live.classList.add(style);
+  }
+
+  liveToggle.addEventListener('click', () => {
+    livePaused = !livePaused;
+    liveToggle.textContent = livePaused ? 'Riprendi aggiornamenti' : 'Metti in pausa';
+    if (livePaused) {
+      refreshRequest?.abort();
+      refreshRequest = null;
+      setLiveStatus('IN PAUSA');
+      return;
+    }
+    setLiveStatus('IN AGGIORNAMENTO');
+    refreshTable();
+  });
+
+  const lookup = document.getElementById('lookup');
+  const rows = document.getElementById('rows');
+  const clearSelection = document.getElementById('clearSelection');
+  const matches = document.getElementById('matches');
+
+  function updateResults() {
+    const query = lookup.value.trim().toLowerCase();
+    const entries = rows.querySelectorAll('tr[data-ip]');
+    let visible = 0;
+    for (const row of entries) {
+      row.hidden = !row.dataset.ip.toLowerCase().includes(query)
+        && !row.cells[2].textContent.toLowerCase().includes(query);
+      if (!row.hidden) visible++;
+    }
+    const selected = rows.querySelectorAll('.ip-check:checked');
+    const hidden = Array.from(selected).filter(box => box.closest('tr').hidden).length;
+    matches.textContent = visible + ' di ' + entries.length + ' IP · ' + selected.length
+      + ' selezionati' + (hidden ? ' (' + hidden + ' nascosti)' : '');
+    clearSelection.disabled = !selected.length;
+  }
+
+  lookup.addEventListener('input', updateResults);
+  rows.addEventListener('change', updateResults);
+  clearSelection.addEventListener('click', () => {
+    rows.querySelectorAll('.ip-check:checked').forEach(box => box.checked = false);
+    updateResults();
+  });
+  updateResults();
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+  }
+
+  let previousData;
+  async function refreshTable() {
+    if (document.hidden || livePaused || refreshRequest) return;
+
+    const controller = new AbortController();
+    refreshRequest = controller;
+
+    try {
+      const r = await fetch('/api/attackers' + currentQuery(), {
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const resp = await r.json();
+      if (controller.signal.aborted) return;
+
+      const checked = new Set(getSelectedIps());
+      renderOverview(resp.summary);
+      renderActivity(resp);
+      document.getElementById('previewState').textContent = showOrigins(resp.origins);
+      const data = resp.items || [];
+
+      const snapshot = JSON.stringify(data);
+      if (snapshot !== previousData) {
+        const tbody = document.createDocumentFragment();
+        rows.innerHTML = data.length
+          ? ''
+          : '<tr><td colspan="8" class="table-empty">Nessun IP corrisponde ai filtri.</td></tr>';
+
+        data.forEach(a => {
+          const tr = document.createElement('tr');
+          tr.setAttribute('data-ip', a.ip);
+          if (a.is_new) tr.classList.add('row-new');
+
+          const attackLabel = (window.ATTACK_LABELS && window.ATTACK_LABELS[a.attack_type]) || a.attack_type;
+
+          let floodHtml = '';
+          if (a.http_flood) {
+            const tt = `HTTP Flood confermato • Target: ${a.http_flood.target_path} • RPS: ${a.http_flood.req_per_sec} • Score: ${a.http_flood.score}`;
+            floodHtml = `<span class="flood-flag" title="${escapeHtml(tt)}">RPS</span>`;
+          }
+
+          const layer = a.layer || 'UNK';
+          const layerTitle = layer === 'L7' ? 'Applicativo (HTTP/login/web)' : (layer === 'L3L4' ? 'Volumetrico (TCP/UDP/ICMP)' : 'Non determinabile');
+          const volFlag = (layer === 'L3L4' && a.risk === 'Critical') ? `<span class="vol-flag" title="Volumetrico (L3/L4) critico"></span>` : '';
+
+          tr.innerHTML = `
+            <td><input type="checkbox" class="ip-check" value="${escapeHtml(a.ip)}"></td>
+            <td>${escapeHtml(a.ip)}</td>
+            <td>${escapeHtml(a.hostname || '-')}</td>
+            <td><span class="badge badge-type ${escapeHtml(a.attack_type)}" title="${escapeHtml(attackLabel)}">${floodHtml}${escapeHtml(attackLabel)}</span></td>
+            <td><span class="badge badge-layer ${escapeHtml(layer.toLowerCase())}" title="${layerTitle}">${escapeHtml(layer)}</span></td>
+            <td>${volFlag}<span class="badge badge-risk ${escapeHtml((a.risk||'').toLowerCase())}">${escapeHtml(a.risk)}</span></td>
+            <td class="${Number(a.rip) > 5 ? 'blink' : ''}">${escapeHtml(a.rip)}</td>
+            <td><a href="${escapeHtml(a.detail_url)}">Apri</a></td>
+          `;
+
+          const cb = tr.querySelector('.ip-check');
+          cb.setAttribute('aria-label', `Seleziona ${a.ip}`);
+          if (checked.has(a.ip)) cb.checked = true;
+
+          tbody.appendChild(tr);
+        });
+
+        rows.appendChild(tbody);
+        previousData = snapshot;
+        updateResults();
+      }
+
+      if (live.textContent !== 'LIVE') setLiveStatus('LIVE', 'pill-ok');
+      const last = document.getElementById('dashLast');
+      if (last) last.textContent = new Date().toLocaleTimeString('it-IT');
+
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        console.warn('refreshTable failed', e);
+        if (live.textContent !== 'OFF') setLiveStatus('OFF', 'pill-err');
+      }
+    } finally {
+      if (refreshRequest === controller) refreshRequest = null;
+    }
+  }
+
+  // Inject labels/icons for JS
+  window.ATTACK_LABELS = {{ attack_labels|tojson }};
+
+  refreshTable();
+  // refresh ogni 5s (real-time)
+  document.addEventListener('visibilitychange', refreshTable);
+  setInterval(refreshTable, 2500);
+</script>
+
+{% endblock %}

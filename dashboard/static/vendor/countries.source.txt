@@ -1,0 +1,2 @@
+Made with Natural Earth. Public domain, 1:50m admin 0 countries (world-atlas package, ISC), rounded to 0.01 degrees.
+https://github.com/topojson/world-atlas

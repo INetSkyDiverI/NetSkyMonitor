@@ -1,0 +1,30 @@
+[Unit]
+Description=NetSkyMonitor - raccolta eventi di rete
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=netskymonitor
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/netskymonitor
+UMask=0027
+EnvironmentFile=-/etc/default/netskymonitor
+ExecStart=/usr/local/libexec/netskymonitor --headless --out /var/lib/netskymonitor/netskymonitor_events.jsonl --mmdb /usr/local/share/netskymonitor/GeoLite2-City.mmdb $NSM_OPTIONS
+CapabilityBoundingSet=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

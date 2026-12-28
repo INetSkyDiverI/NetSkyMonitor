@@ -1,0 +1,218 @@
+{
+  "version": 2,
+  "description": "Default Apache access-log classifier rules for NetSkyMonitor unified feed. (extended ruleset: sqli/xss/ssrf/sensitive/backup/wp).",
+  "drop_benign": true,
+  "rules": [
+    {
+      "id": "command_injection",
+      "when": {
+        "query_regex": "(?i)(?:^|[&?])(cmd=|command=)|(;|%3b|&&|%26%26|||%7c)|(wget|curl|powershell|bash\\s+-c)"
+      },
+      "set": {
+        "attack": "command_injection",
+        "category": "exploit",
+        "risk": "CRITICAL",
+        "labels": [
+          "exploit",
+          "cmd_injection"
+        ]
+      }
+    },
+    {
+      "id": "lfi_attempt",
+      "when": {
+        "path_or_query_regex": "(?i)(\\.\\./|%2e%2e%2f|etc/passwd|proc/self/environ)"
+      },
+      "set": {
+        "attack": "lfi_attempt",
+        "category": "exploit",
+        "risk": "HIGH",
+        "labels": [
+          "exploit",
+          "lfi"
+        ]
+      }
+    },
+    {
+      "id": "web_login_probe",
+      "when": {
+        "path_regex": "(?i)^/(login|signin|wp-login\\.php|admin|user/login)\\b",
+        "method_in": [
+          "GET"
+        ],
+        "status_in": [
+          200,
+          302,
+          404
+        ]
+      },
+      "set": {
+        "attack": "web_login_probe",
+        "category": "auth",
+        "risk": "LOW",
+        "labels": [
+          "auth",
+          "probe"
+        ]
+      }
+    },
+    {
+      "id": "web_login_bruteforce_candidate",
+      "when": {
+        "path_regex": "(?i)^/(login|signin|wp-login\\.php|admin|user/login)\\b",
+        "method_in": [
+          "POST"
+        ],
+        "status_in": [
+          401,
+          403,
+          302
+        ]
+      },
+      "set": {
+        "attack": "web_login_attempt",
+        "category": "auth",
+        "risk": "MEDIUM",
+        "labels": [
+          "auth",
+          "login"
+        ]
+      }
+    },
+    {
+      "id": "http_probe_exploit_paths",
+      "when": {
+        "path_regex": "(?i)^/(\\.env|actuator|jolokia|cgi-bin|phpmyadmin|adminer\\.php|SDK/|\\+CSCOL\\+/)"
+      },
+      "set": {
+        "attack": "http_probe_exploit",
+        "category": "l7",
+        "risk": "MEDIUM",
+        "labels": [
+          "probe",
+          "path"
+        ]
+      }
+    },
+    {
+      "id": "known_scanners",
+      "when": {
+        "ua_regex": "(?i)(CensysInspect|zgrab|masscan|Shodan|ZmEu|Go-http-client)"
+      },
+      "set": {
+        "attack": "scanner_activity",
+        "category": "recon",
+        "risk": "LOW",
+        "labels": [
+          "scanner"
+        ]
+      }
+    },
+    {
+      "id": "sqli_attempt",
+      "when": {
+        "path_or_query_regex": "(?i)(union(?:%20|\\+)+select|information_schema|sleep\\(|benchmark\\(|load_file\\(|into(?:%20|\\+)+outfile|xp_cmdshell|(?:^|[&?]).*(?:%27|'|%22|\\\")\\s*(?:or|and)\\s*\\d+\\s*=\\s*\\d+|(?:^|[&?]).*(?:--|%23|#|/\\*))"
+      },
+      "set": {
+        "attack": "sqli_attempt",
+        "category": "exploit",
+        "risk": "HIGH",
+        "labels": [
+          "exploit",
+          "sqli"
+        ]
+      }
+    },
+    {
+      "id": "xss_attempt",
+      "when": {
+        "query_regex": "(?i)(<script|%3cscript|</script|%3c%2fscript|javascript:|onerror\\s*=|onload\\s*=|%3cimg|%3csvg|%3ciframe|%3cbody)"
+      },
+      "set": {
+        "attack": "xss_attempt",
+        "category": "exploit",
+        "risk": "MEDIUM",
+        "labels": [
+          "exploit",
+          "xss"
+        ]
+      }
+    },
+    {
+      "id": "ssrf_attempt",
+      "when": {
+        "query_regex": "(?i)(?:^|[&?])(url|uri|dest|destination|redirect|next|target|callback)=([^&]*)(localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|169\\.254\\.169\\.254|10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[0-1])\\.|file:|gopher:|ftp:)"
+      },
+      "set": {
+        "attack": "ssrf_attempt",
+        "category": "exploit",
+        "risk": "HIGH",
+        "labels": [
+          "exploit",
+          "ssrf"
+        ]
+      }
+    },
+    {
+      "id": "sensitive_file_probe",
+      "when": {
+        "path_regex": "(?i)^/(?:\\.git/|\\.svn/|\\.hg/|\\.env|wp-config\\.php|composer\\.(?:json|lock)|package\\.json|yarn\\.lock|config\\.(?:php|yml|yaml|ini|json)|\\.DS_Store)(?:$|\\?)"
+      },
+      "set": {
+        "attack": "sensitive_file_probe",
+        "category": "recon",
+        "risk": "MEDIUM",
+        "labels": [
+          "probe",
+          "sensitive"
+        ]
+      }
+    },
+    {
+      "id": "backup_file_probe",
+      "when": {
+        "path_regex": "(?i)\\.(?:bak|old|backup|zip|tar|tar\\.gz|tgz|gz|7z|rar|sql|swp|~)(?:$|\\?)"
+      },
+      "set": {
+        "attack": "backup_file_probe",
+        "category": "recon",
+        "risk": "LOW",
+        "labels": [
+          "probe",
+          "backup"
+        ]
+      }
+    },
+    {
+      "id": "wp_xmlrpc_probe",
+      "when": {
+        "path_regex": "(?i)^/xmlrpc\\.php(?:$|\\?)"
+      },
+      "set": {
+        "attack": "wp_xmlrpc_probe",
+        "category": "auth",
+        "risk": "MEDIUM",
+        "labels": [
+          "wp",
+          "probe",
+          "xmlrpc"
+        ]
+      }
+    },
+    {
+      "id": "wp_author_enum",
+      "when": {
+        "query_regex": "(?i)(?:^|[&?])author=\\d+"
+      },
+      "set": {
+        "attack": "wp_author_enum",
+        "category": "recon",
+        "risk": "LOW",
+        "labels": [
+          "wp",
+          "enum"
+        ]
+      }
+    }
+  ]
+}
