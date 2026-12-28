@@ -39,6 +39,16 @@ Monitor di sicurezza di rete per Linux: un raccoglitore in **C** (libpcap) con i
 | **Registro degli IP** | **Schermata iniziale** |
 | ![Registro](docs/screenshots/registro.png) | ![Splash](docs/screenshots/splash.png) |
 
+## Nel terminale
+
+Senza browser, anche via SSH: ultimi IP, registro degli eventi in diretta e filtri con i tasti funzione.
+
+![Interfaccia nel terminale](docs/screenshots/terminale.png)
+
+| Filtro attacchi (F5) | Filtro rischio (F4) | Utilità (F2) |
+|---|---|---|
+| ![Filtro attacchi](docs/screenshots/terminale-attacchi.png) | ![Filtro rischio](docs/screenshots/terminale-rischio.png) | ![Utilità](docs/screenshots/terminale-utilita.png) |
+
 ## Installazione
 
 I pacchetti sono nella pagina [**Releases**](https://github.com/INetSkyDiverI/NetSkyMonitor/releases/latest).
